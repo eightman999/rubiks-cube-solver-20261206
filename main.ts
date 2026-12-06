@@ -1,13 +1,54 @@
 // rubiks-cube-solver entry: multi-variant two-phase search.
 //
-// Strategy (deterministic, node budgets only; no clocks, no randomness):
-//   1. Fallback: house-baseline search (first solution, maxLength 22) so every
-//      cube always has a valid solution.
-//   2. Improvement: run the same two-phase search with first:false and a node
-//      budget, capped at (best length - 1), over several variants of the cube:
-//      whole-cube reorientations (which face plays the role of U changes the
-//      two-phase axis) and the inverse cube. Keep the shortest solution.
-// All variant transforms are verified in selfcheck.mjs.
+// This program reads scrambled cubes from an input directory and writes a
+// solution (a move sequence) for each one. It uses Herbert Kociemba's
+// two-phase algorithm (see twophase.mjs), wrapped in a small driver that
+// runs the solver on several equivalent views of the same cube and keeps
+// whichever answer is shortest. Everything is fully deterministic: there
+// are no clocks, no randomness, no worker races — each search is bounded
+// only by a fixed count of search nodes, so the same input always produces
+// the same output.
+//
+// The driver (solveCube) works in two stages:
+//
+//   1. Fallback two-phase search. First, the plain two-phase solver runs
+//      on the cube exactly as given, taking the first solution it finds
+//      with an upper bound of 22 moves. The two-phase method is guaranteed
+//      to solve any legal cube within that bound — phase 1 brings the cube
+//      into the subgroup where all edges are oriented and the U/D-layer
+//      corners are in their slice, then phase 2 solves within that
+//      subgroup using only half-turn metric-safe moves — so this pass
+//      alone already yields a valid answer of at most 22 moves for every
+//      input. If it somehow found nothing, we would give up entirely;
+//      that cannot happen for a legal scramble.
+//
+//   2. Improvement search over cube variants. The two-phase solver is
+//      not symmetric in the cube's orientation: which physical face plays
+//      the role of "U" determines the phase-2 axis, and different axes
+//      often yield shorter solutions for the same scramble. Likewise,
+//      solving the inverse cube and inverting the resulting move sequence
+//      explores a genuinely different region of the search tree. So we
+//      re-run the same solver on several variants: the cube as given, the
+//      cube rotated so a different face becomes U (whole-cube
+//      reorientations, with the chosen front face fixed by rule), and the
+//      inverse of each of those. Each variant search is told to look only
+//      for solutions strictly shorter than the best one found so far
+//      (maxLength = best.length - 1), first:false so it does not stop at
+//      the first hit, and a fixed node budget from VARIANT_NODE_BUDGETS
+//      caps the work per variant — again, a deterministic bound rather
+//      than a wall-clock limit. Variant solutions are translated back into
+//      the original frame (rotations unmapped, inverse solutions
+//      inverted/reversed) before being compared. The loop also stops
+//      early once a solution of TARGET_LENGTH or fewer moves exists.
+//
+//   3. Shortest wins. Every candidate — the fallback and each budgeted
+//      variant run — is compared by length, and the shortest move
+//      sequence found is the one written out. The fallback guarantees
+//      there is always an answer; the variants only ever replace it with
+//      a better one.
+//
+// All variant transforms (the facelet permutations for reorientations and
+// the inverse-cube mapping) are verified in selfcheck.mjs.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Cube, moveName } from './cube.mjs';
